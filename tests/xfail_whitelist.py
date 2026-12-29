@@ -129,14 +129,6 @@ _MACA_XFAIL_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         _RUNTIME_LAUNCH_ERROR,
         (
-            "tests/ops/test_topk_select.py::test_topk_select_op[4-256-1024-1-32-float32-int32-False]",
-            "tests/ops/test_topk_select.py::test_topk_select_op[8-512-2048-1-64-float32-int32-False]",
-            "tests/ops/test_topk_select.py::test_topk_select_op[1-32768-65536-1-1024-float32-int32-False]",
-            "tests/ops/test_topk_select.py::test_topk_select_returns_a_short_window_whole[empty]",
-            "tests/ops/test_topk_select.py::test_topk_select_returns_a_short_window_whole[short]",
-            "tests/ops/test_topk_select.py::test_topk_select_returns_a_short_window_whole[exactly-topk]",
-            "tests/ops/test_topk_select.py::test_topk_select_threshold_bucket_past_staging",
-            "tests/ops/test_topk_select.py::test_topk_select_window_past_the_bin_cache",
             "tests/ops/test_gemm.py::test_gemm_w4a16[full-w4a16-gemv-short-k-n-tail]",
             "tests/ops/test_gemm.py::test_gemm_w4a16[full-w4a16-gemv-n-tail]",
             "tests/ops/test_gemm.py::test_gemm_w4a16[full-w4a16-small-mn-tail]",
@@ -248,7 +240,6 @@ _MACA_LOG_XFAIL_PREFIXES = (
     "tests/ops/test_fused_add_rms_norm_per_token_quant.py::test_fused_add_rms_norm_per_token_quant",
     "tests/ops/test_fused_add_rms_norm_per_token_quant.py::test_nonfinite_values_take_vllms_codes",
     "tests/ops/test_fused_gated.py::test_silu_and_mul_op",
-    "tests/ops/test_fused_topk.py::test_grouped_topk",
     "tests/ops/test_gdn.py::test_gdn_decode_runs_each_recurrence_flag",
     "tests/ops/test_gdn.py::test_gdn_dense_decode_matches_reference",
     "tests/ops/test_gdn.py::test_gdn_dense_decode_propagates_fp32_state",

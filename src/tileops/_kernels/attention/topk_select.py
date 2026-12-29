@@ -9,7 +9,7 @@ import torch
 from tileops._kernels.build_target import target_cache
 from tileops._kernels.call_spec import CallSpec
 from tileops._kernels.kernel_base import Entry, Kernel, KernelInterface
-from tileops._utils import get_sm_version
+from tileops._utils import get_sm_version, is_maca
 
 __all__ = ["TopKSelectCall", "TopKSelectFwdInterface", "TopKSelectKernel"]
 
@@ -62,6 +62,8 @@ class TopKSelectFwdInterface(KernelInterface):
 def _topk_select_kernel(
     batch, seq_len, seq_len_kv, kv_group, topk, in_dtype, out_dtype, bin_cache=65536
 ):
+    maca_backend = is_maca()
+
     @tilelang.jit(
         out_idx=[1],
         pass_configs={
@@ -109,7 +111,8 @@ def _topk_select_kernel(
             with T.Kernel(batch, seq_len, kv_group, threads=BLOCK_SIZE) as (bx, by, g):
                 # Two 1024-thread blocks an SM, which holds only at 32 registers a thread;
                 # one more register leaves one block an SM, measured up to 1.5x slower.
-                T.annotate_min_blocks_per_sm(2)
+                if not maca_backend:
+                    T.annotate_min_blocks_per_sm(2)
                 tx = T.get_thread_binding()
                 # by is the seq row index (one block per row; no m_i loop)
                 seq_row = by
@@ -194,7 +197,25 @@ def _topk_select_kernel(
                 T.sync_threads()
 
                 # cumsum
-                if tx < RADIX:
+                if maca_backend:
+                    for i in T.serial(8):
+                        offset = 1 << i
+                        T.sync_threads()
+                        if tx < RADIX - offset:
+                            l_val = s_histogram[tx] + s_histogram[tx + offset]
+                        T.sync_threads()
+                        if tx < RADIX - offset:
+                            s_histogram[tx] = l_val
+
+                    # find threshold bin id
+                    T.sync_threads()
+                    if (
+                        tx < RADIX
+                        and s_histogram[tx] > l_new_topk
+                        and s_histogram[tx + 1] <= l_new_topk
+                    ):
+                        s_threshold_bin_id[0] = tx
+                elif tx < RADIX:
                     for i in T.serial(8):
                         offset = 1 << i
                         T.sync_threads(3, RADIX)
@@ -309,7 +330,25 @@ def _topk_select_kernel(
                                 T.atomic_add(s_histogram[l_bin_id32], 1)
                     T.sync_threads()
                     # cumsum
-                    if tx < RADIX:
+                    if maca_backend:
+                        for i in T.serial(8):
+                            offset = 1 << i
+                            T.sync_threads()
+                            if tx < RADIX - offset:
+                                l_val = s_histogram[tx] + s_histogram[tx + offset]
+                            T.sync_threads()
+                            if tx < RADIX - offset:
+                                s_histogram[tx] = l_val
+
+                        # find threshold bin id
+                        T.sync_threads()
+                        if (
+                            tx < RADIX
+                            and s_histogram[tx] > l_new_topk
+                            and s_histogram[tx + 1] <= l_new_topk
+                        ):
+                            s_threshold_bin_id[0] = tx
+                    elif tx < RADIX:
                         for i in T.serial(8):
                             offset = 1 << i
                             T.sync_threads(3, RADIX)
@@ -438,7 +477,11 @@ class TopKSelectKernel(Kernel, TopKSelectFwdInterface):
         # The bins of 65536 keys bring a block to about 97 KB of shared memory. An SM80 SM
         # holds two 1024-thread blocks in 164 KB only with half of them; SM86/89 hold one such
         # block whatever its cache, and SM90 two at 97 KB each.
-        self.bin_cache = 32768 if get_sm_version(self.device_index) == 80 else 65536
+        # MACA caps dynamic shared memory at 64 KiB per block; 24576 cached bins bring
+        # the block to 58392 bytes.
+        self.bin_cache = (
+            24576 if is_maca() else (32768 if get_sm_version(self.device_index) == 80 else 65536)
+        )
         self.kernel = _topk_select_kernel(
             self.batch,
             self.seq_len,

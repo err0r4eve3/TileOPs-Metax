@@ -16,7 +16,7 @@ import torch
 from tileops._kernels.build_target import target_cache
 from tileops._kernels.kernel_base import Entry, Kernel
 from tileops._kernels.moe.call_spec import FusedTopKCall, FusedTopKFwdInterface
-from tileops._utils import WARP_LANES, get_sm_count
+from tileops._utils import WARP_LANES, get_sm_count, is_maca
 
 __all__ = ["FusedTopKKernel"]
 
@@ -60,6 +60,8 @@ def _fused_topk_kernel(
             ``[1, 1024 // 32]``: a block is one warp per token, at most 1024 threads.
     """
 
+    maca_backend = is_maca()
+
     @tilelang.jit(
         out_idx=[],
         pass_configs={tilelang.PassConfigKey.TL_ENABLE_FAST_MATH: True},
@@ -93,7 +95,13 @@ def _fused_topk_kernel(
             return group
 
         LOG_GROUPS = int(math.log2(num_expert_group))
-        TRANSPOSE = num_expert_group == 1 << LOG_GROUPS and num_expert_group <= WARP_SIZE
+        # MACA lowers T.ballot to a 32-bit masked Wave64 ballot without shifting upper
+        # half-wavefront tokens, so multi-warp blocks take the shfl_xor group reduction.
+        TRANSPOSE = (
+            not maca_backend
+            and num_expert_group == 1 << LOG_GROUPS
+            and num_expert_group <= WARP_SIZE
+        )
 
         @T.macro
         def merge_partials(best1, best2, dst, keep1, keep2, other1, other2):
